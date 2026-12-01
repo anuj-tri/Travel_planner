@@ -37,8 +37,6 @@ import hmac
 import hashlib
 import secrets
 
-from app.redis_client import redis_client
-
 import logging
 
 logger = logging.getLogger(__name__)
@@ -113,29 +111,21 @@ def hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def create_reset_token(user_id: int) -> str:
+def create_reset_token(user: Users) -> str:
 
-    # generates a cryptographically secure random token
     raw_token = secrets.token_urlsafe(32)
 
-    # storing only the SHA-256 hash of the token in redis.
-    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    user.reset_token_hash = hashlib.sha256(
+        raw_token.encode("utf-8")
+    ).hexdigest()
 
-    user_key = f"reset:user:{user_id}"
-    token_key = f"reset:token:{token_hash}"
+    user.reset_token_expires_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=7)
+    )
 
-    # invalidate any previous reset token for this user
-    previous_hash = redis_client.get(user_key)
-
-    with redis_client.pipeline(transaction=True) as pipe:
-        if previous_hash:
-            pipe.delete(f"reset:token:{previous_hash}")
-
-        # token expire automatically after 420 secods.
-        pipe.set(token_key, str(user_id), ex=420)
-        pipe.set(user_key, token_hash, ex=420)
-        pipe.execute()
     return raw_token
+
+
 
 
 # SIGNUP
@@ -325,7 +315,25 @@ def forgot_password_service(request: ForgotPasswordRequest, db: Session):
             status_code=status.HTTP_404_NOT_FOUND, detail="Email is not registered"
         )
 
-    reset_token = create_reset_token(user.user_id)
+    # generate  token and store its hash and expiry in th user record
+    reset_token = create_reset_token(user)
+
+    token_hash = hashlib.sha256(
+        reset_token.encode("utf-8")
+    ).hexdigest()
+
+    #save the tokrn before sending the mail
+    try:
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to save password reset token")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to generate password reset link",
+        )
 
     FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:4200")
 
@@ -337,75 +345,87 @@ def forgot_password_service(request: ForgotPasswordRequest, db: Session):
         send_reset_password_email(user.email, password_reset_link)
 
     except Exception:
-        # inavildat eteh token if sending is failed
 
-        token_hash = hashlib.sha256(reset_token.encode("utf-8")).hexdigest()
+        # clear the token only if it still belong to this request
+        #this prevent accidently deleting a newer reset token.
+        try:
+            db.query(Users).filter(
+                Users.user_id == user.user_id,
+                Users.reset_token_hash == token_hash
+            ).update(
+                {
+                    Users.reset_token_hash: None,
+                    Users.reset_token_expires_at: None
+                },
+                synchronize_session=False
+            )
+            db.commit()
 
-        with redis_client.pipeline(transaction=True) as pipe:
-            pipe.delete(f"reset:token:{token_hash}")
-            pipe.delete(f"reset:user:{user.user_id}")
-            pipe.execute()
+        except Exception:
+            db.rollback()
+            logger.exception(
+                "Failed to clear the token after email faliure"
+            )
 
         logger.exception("Email sending failed")
 
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Unable to send password reset email",
+            status_code = status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="unable to send password reset email"
         )
-
     return {
         "message": "Password reset instructions sent to your email",
     }
 
 
-def validate_reset_token_service(request: ValidateResetTokenRequest, db: Session):
+def validate_reset_token_service(
+    request: ValidateResetTokenRequest,
+    db: Session
+):
+
     raw_token = request.token.strip()
 
     if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired reset link",
-        )
-    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-    user_id = redis_client.get(f"reset:token:{token_hash}")
-
-    if not user_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid, expired, or already used reset link",
+            detail="Invalid or expired reset link"
         )
 
-    # confirm that this token is still the user's current token.
-    current_hash = redis_client.get(f"reset:user:{user_id}")
+    token_hash = hashlib.sha256(
+        raw_token.encode("utf-8")
+    ).hexdigest()
 
-    if current_hash != token_hash:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="invalid , expired , or alredy used reset link",
-        )
+    now = datetime.now(timezone.utc)
 
-    user = db.query(Users).filter(Users.user_id == int(user_id)).first()
+    # Find a user with the matching hash and a valid expiry
+    user = db.query(Users).filter(
+        Users.reset_token_hash == token_hash,
+        Users.reset_token_expires_at > now
+    ).first()
 
     if not user:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid , expired , or already used reset link",
+            detail="Invalid, expired, or already used reset link"
         )
+
     return {"valid": True}
 
-
 # reset password
-def reset_password_service(request: ResetPasswordRequest, db: Session):
+def reset_password_service(
+    request: ResetPasswordRequest,
+    db: Session
+):
 
-    # decrypt both password received from angular
-
+    # Decrypt both passwords received from Angular
     new_password = decrypt_request_password(request.new_password)
     confirm_password = decrypt_request_password(request.confirm_password)
 
-    # compare the decrypt passwords
+    # Compare decrypted passwords
     if new_password != confirm_password:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Passwords do not match"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Passwords do not match"
         )
 
     raw_token = request.token.strip()
@@ -413,42 +433,24 @@ def reset_password_service(request: ResetPasswordRequest, db: Session):
     if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid, expired, or already used reset link",
+            detail="Invalid, expired, or already used reset link"
         )
 
-    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    token_hash = hashlib.sha256(
+        raw_token.encode("utf-8")
+    ).hexdigest()
 
-    token_key = f"reset:token:{token_hash}"
-    lock_key = f"reset:lock:{token_hash}"
-    lock_value = secrets.token_urlsafe(16)
-
-    if not redis_client.set(lock_key, lock_value, nx=True, ex=60):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Reset request is already in progress. Please try again.",
-        )
+    now = datetime.now(timezone.utc)
 
     try:
-        user_id = redis_client.get(token_key)
-
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid, expired, or already used reset link",
-            )
-        user_key = f"reset:user:{user_id}"
-
-        if redis_client.get(user_key) != token_hash:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid, expired, or already used reset link",
-            )
-
-        # lock the users datatbase row during the password update.
-
+        # Lock the matching user record.
+        # This prevents concurrent requests from consuming the same token.
         user = (
             db.query(Users)
-            .filter(Users.user_id == int(user_id))
+            .filter(
+                Users.reset_token_hash == token_hash,
+                Users.reset_token_expires_at > now
+            )
             .with_for_update()
             .first()
         )
@@ -456,27 +458,17 @@ def reset_password_service(request: ResetPasswordRequest, db: Session):
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid, expired, or already used reset link",
+                detail="Invalid, expired, or already used reset link"
             )
 
-        if (
-            redis_client.get(token_key) != str(user.user_id)
-            or redis_client.get(user_key) != token_hash
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid, expired, or already used reset link",
-            )
-
-        # consume the token before commiting the password update.
-        # if the Db commit fialss, the user can request a new link.
-
-        with redis_client.pipeline(transaction=True) as pipe:
-            pipe.delete(token_key)
-            pipe.delete(user_key)
-            pipe.execute()
-
+        # Update password using existing Argon2 hashing logic
         user.password_hash = hash_password(new_password)
+
+        # Consume the reset token
+        user.reset_token_hash = None
+        user.reset_token_expires_at = None
+
+        # Commit password update and token consumption together
         db.commit()
 
         return {"message": "Password reset successful"}
@@ -484,26 +476,16 @@ def reset_password_service(request: ResetPasswordRequest, db: Session):
     except HTTPException:
         db.rollback()
         raise
+
     except Exception:
         db.rollback()
+
+        logger.exception("Password reset failed")
+
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Unable to reset password Please request a new link.",
+            detail="Unable to reset password. Please request a new link."
         )
-    finally:
-        redis_client.eval(
-            """
-            if redis.call('get', KEYS[1]) == ARGV[1] then
-                return redis.call('del', KEYS[1])
-            else
-                return 0
-            end
-            """,
-            1,
-            lock_key,
-            lock_value,
-        )
-
 
 # getting the current user datails
 def get_current_user_service(current_user):
@@ -663,28 +645,3 @@ def delete_account_service(request: DeleteAccountRequest, current_user, db: Sess
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to delete the account. Please try again",
         )
-
-    # 13. Clean up password-reset tokens in Redis
-    # this happens after the database transaction succeeds.
-
-    try:
-        user_key = f"reset:user:{user_id}"
-
-        previous_hash = redis_client.get(user_key)
-
-        if previous_hash:
-            if isinstance(previous_hash, bytes):
-                previous_hash = previous_hash.decode("utf-8")
-
-            token_key = f"reset:token:{previous_hash}"
-
-            with redis_client.pipeline(transaction=True) as pipe:
-                pipe.delete(token_key)
-                pipe.delete(user_key)
-                pipe.execute()
-
-    except Exception:
-        # account deleteion has already succeded in the database.
-        # redis cleanup failure should not reverse that success.
-        logger.exception("Redis password-reset cleanup failed for user_id=%s", user_id)
-    return {"message": "Account deleted successfully"}

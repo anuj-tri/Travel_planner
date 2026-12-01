@@ -12,6 +12,8 @@ class Users(Base):
     last_name: Mapped[str] = mapped_column(String(30), nullable=False)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    reset_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True,)
+    reset_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True,)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
 
 

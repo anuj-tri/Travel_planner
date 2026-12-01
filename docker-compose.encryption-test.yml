@@ -7,7 +7,6 @@ services:
       - ./.env
     environment:
       DATABASE_URL: postgresql+psycopg://travel_user:${DOCKER_DB_PASSWORD}@db:5432/travel_planner
-      REDIS_URL: redis://redis:6379/0
       RSA_PRIVATE_KEY_PATH: /run/secrets/rsa_private_key.pem
       RSA_PUBLIC_KEY_PATH: /run/secrets/rsa_public_key.pem
     volumes:
