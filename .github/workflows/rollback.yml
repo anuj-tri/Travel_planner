@@ -93,7 +93,6 @@ jobs:
 
           test -f "$BASE_COMPOSE"
           test -f "/home/ec2-user/.env.production"
-          test -f "/home/ec2-user/.env.redis"
 
           test -f "/home/ec2-user/smart-travel-planner/secrets/rsa_private_key.pem"
           test -f "/home/ec2-user/smart-travel-planner/secrets/rsa_public_key.pem"
@@ -269,14 +268,6 @@ jobs:
 
               echo "========== FRONTEND LOGS =========="
               docker logs --tail 100 smart-travel-frontend || true
-
-              echo "========== REDIS LOGS =========="
-              docker logs --tail 100 smart-travel-redis || true
-
-              echo "========== REDIS INSPECTION =========="
-              docker inspect smart-travel-redis \
-                --format='Status={{.State.Status}} Health={{if .State.Health}}{{.State.Health.Status}}{{else}}No healthcheck{{end}} Error={{.State.Error}}' \
-                || true
 
             fi
 

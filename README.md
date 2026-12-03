@@ -1,3 +1,4 @@
+
 # Smart Travel Planner
 
 An AI-powered travel planning application that helps users create, customize, and manage personalized travel itineraries with the help of Google Gemini and Google Maps.
@@ -20,8 +21,10 @@ Users can save their selected itineraries, view their trips, and modify upcoming
 - Refresh token rotation for maintaining user sessions.
 - Refresh tokens stored as SHA-256 hashes in the database.
 - Password reset through email verification.
+- Cryptographically secure random password-reset tokens.
+- Password-reset token hashes and expiration timestamps stored in PostgreSQL.
+- Single-use password-reset tokens with a 7-minute expiration.
 - Change password and update profile functionality.
-- Redis-based temporary reset-token storage with expiration and locking mechanisms.
 
 ### 2. AI-Powered Itinerary Generation
 - Generate personalized itineraries using the Google Gemini API.
@@ -45,28 +48,29 @@ Users can save their selected itineraries, view their trips, and modify upcoming
 - Update ongoing trips while preserving previously completed travel days.
 - Extend or modify trip end dates and generate itineraries for additional days.
 
-### 5. Database and Caching
+### 5. Database Management
 - PostgreSQL for persistent application data.
 - SQLAlchemy ORM for database operations.
 - Alembic for database schema migrations.
-- Redis for temporary data storage and caching.
-- AWS ElastiCache Serverless Valkey for production caching.
+- Store user information, trips, preferences, itineraries, places, refresh tokens, and password-reset token hashes in PostgreSQL.
+- Store password-reset token expiration timestamps in the Users table.
+- No Redis, Valkey, or external caching service is used.
 
 ## Technology Stack
 
- **Component**                                  **Technologies**
-   Frontend                                 Angular 21, TypeScript, HTML, CSS
-   Backend                                  Python 3.11, FastAPI
-   Database                                 PostgreSQL
-   ORM                                      SQLAlchemy
-   Database Migrations                      Alembic
-   AI Integration                           Google Gemini API
-   Maps Integration                         Google Maps JavaScript API, Google Places API
-   Authentication                           JWT, Argon2, RSA-OAEP
-   Caching                                  Redis, AWS ElastiCache Valkey
-   Email                                    Gmail SMTP
-   Containerization                         Docker, Docker Compose
-   Cloud Infrastructure                     AWS EC2, Amazon RDS, Amazon ECR, Amazon ElastiCache
+| Component | Technologies |
+|---|---|
+| Frontend | Angular 21, TypeScript, HTML, CSS |
+| Backend | Python 3.11, FastAPI |
+| Database | PostgreSQL |
+| ORM | SQLAlchemy |
+| Database Migrations | Alembic |
+| AI Integration | Google Gemini API |
+| Maps Integration | Google Maps JavaScript API, Google Places API |
+| Authentication | JWT, Argon2, RSA-OAEP, SHA-256 |
+| Email | Gmail SMTP |
+| Containerization | Docker, Docker Compose |
+| Cloud Infrastructure | AWS EC2, Amazon RDS, Amazon ECR |
 
 ## Application Architecture
 
@@ -74,10 +78,9 @@ The application follows a frontend-backend architecture.
 
 1. **Angular Frontend:** Provides the user interface for authentication, trip creation, itinerary selection, and trip management.
 2. **FastAPI Backend:** Handles business logic, authentication, trip operations, itinerary generation, and external API integrations.
-3. **PostgreSQL:** Stores users, trips, preferences, itineraries, places, and refresh tokens.
-4. **Redis / Valkey:** Handles temporary data such as password reset tokens and application caching.
-5. **Google Gemini API:** Generates personalized travel itineraries.
-6. **Google Places API:** Retrieves geographical information and coordinates for travel destinations.
+3. **PostgreSQL:** Stores users, trips, preferences, itineraries, places, refresh tokens, and password-reset token information.
+4. **Google Gemini API:** Generates personalized travel itineraries.
+5. **Google Places API:** Retrieves geographical information and coordinates for travel destinations.
 
 ## Project Structure
 
@@ -91,7 +94,6 @@ Travel_planner/
 │   │   ├── models.py
 │   │   ├── database.py
 │   │   ├── security.py
-│   │   ├── redis_client.py
 │   │   └── main.py
 │   │
 │   ├── alembic/
@@ -127,8 +129,10 @@ Make sure you have the following installed:
 
 ### 1. Clone the Repository
 
--> git clone <YOUR_GITHUB_REPOSITORY_URL>
--> cd Travel_planner
+```bash
+git clone <YOUR_GITHUB_REPOSITORY_URL>
+cd Travel_planner
+```
 
 ### 2. Configure Environment Variables
 
@@ -142,7 +146,6 @@ Configure the required environment variables for:
 - Google Maps API key.
 - Gmail SMTP credentials.
 - RSA private and public key paths.
-- Redis connection settings.
 - Application environment configuration.
 
 **Important:** Never commit `.env` files, API keys, passwords, private RSA keys, or other sensitive credentials.
@@ -151,8 +154,10 @@ Configure the required environment variables for:
 
 Run the key-generation script from the Backend directory:
 
--->cd Backend
--->python generate_keys.py
+```bash
+cd Backend
+python generate_keys.py
+```
 
 Configure the RSA key paths through environment variables.
 
@@ -162,32 +167,36 @@ Keep private keys outside the Git repository.
 
 From the project root:
 
--> docker compose up --build -d
-
+```bash
+docker compose up --build -d
+```
 
 This starts the following services:
+
 - PostgreSQL database.
-- Redis server.
 - FastAPI backend.
 - Angular frontend served through Nginx.
 
 ### 5. Access the Application
 
-  Service                                 Local URL
-  Angular Frontend                        http://localhost:4200
-  FastAPI Backend                         http://localhost:8000
-  FastAPI Swagger Documentation           http://localhost:8000/docs
-  PostgreSQL                              localhost:5433
-  Redis                                   localhost:6379
+| Service | Local URL |
+|---|---|
+| Angular Frontend | http://localhost:4200 |
+| FastAPI Backend | http://localhost:8000 |
+| FastAPI Swagger Documentation | http://localhost:8000/docs |
+| PostgreSQL | localhost:5433 |
 
 To stop the application:
 
--> docker compose down
+```bash
+docker compose down
+```
 
 To stop the application and remove its Docker volumes:
 
--> docker compose down -v
-
+```bash
+docker compose down -v
+```
 
 **Warning:** The second command deletes the PostgreSQL Docker volume and its stored database data.
 
@@ -197,16 +206,21 @@ The project uses Alembic to manage PostgreSQL schema changes.
 
 Check the current migration:
 
--> python -m alembic current
+```bash
+python -m alembic current
+```
 
 View migration history:
 
--> python -m alembic history
-
+```bash
+python -m alembic history
+```
 
 Apply pending migrations:
 
--> python -m alembic upgrade head
+```bash
+python -m alembic upgrade head
+```
 
 Run these commands from the Backend directory with the project's Python environment activated.
 
@@ -214,15 +228,15 @@ Run these commands from the Backend directory with the project's Python environm
 
 The application is deployed using AWS services.
 
- **AWS Service**                            **Purpose**
- Amazon EC2                                Hosts the containerized frontend and backend
- Amazon RDS for PostgreSQL                 Managed relational database
- Amazon ECR                                Stores Docker images
- Amazon ElastiCache Serverless Valkey      Managed Redis-compatible caching
+| AWS Service | Purpose |
+|---|---|
+| Amazon EC2 | Hosts the containerized frontend and backend |
+| Amazon RDS for PostgreSQL | Managed relational database |
+| Amazon ECR | Stores Docker images |
 
 Docker images are built and stored in Amazon ECR before being deployed on the EC2 instance.
 
-The deployment workflow is designed to support automated builds and deployments through GitHub Actions.
+The deployment workflow supports automated builds and deployments through GitHub Actions.
 
 ## Security Considerations
 
@@ -230,14 +244,16 @@ The deployment workflow is designed to support automated builds and deployments 
 - RSA-OAEP with SHA-256 is used for application-level password encryption.
 - JWT access tokens and rotating refresh tokens are used for session management.
 - Refresh tokens are stored as hashes rather than plaintext.
-- Password reset tokens are temporarily stored in Redis with expiration.
+- Password-reset tokens are generated using cryptographically secure random generation.
+- SHA-256 hashes of password-reset tokens are stored in PostgreSQL instead of plaintext tokens.
+- Password-reset tokens expire after 7 minutes and are single-use.
+- Password-reset token fields are cleared after a successful password reset.
 - Sensitive configuration and private keys are kept outside version control.
 
 **Note:** Application-level RSA encryption does not replace HTTPS. HTTPS should be enabled in production to protect credentials and other data during network transmission.
 
 ## Future Enhancements
 
-- Automated CI/CD pipeline using GitHub Actions.
 - HTTPS and production-grade TLS configuration.
 - Improved itinerary personalization.
 - Additional travel and mapping integrations.
@@ -245,6 +261,6 @@ The deployment workflow is designed to support automated builds and deployments 
 
 ## Author
 
-Developed as a full-stack project using Angular, FastAPI, PostgreSQL, Google Gemini, Google Maps, Redis, and AWS.
+Developed as a full-stack project using Angular, FastAPI, PostgreSQL, Google Gemini, Google Maps, and AWS.
 
 **Smart Travel Planner – Plan smarter. Travel better.**
