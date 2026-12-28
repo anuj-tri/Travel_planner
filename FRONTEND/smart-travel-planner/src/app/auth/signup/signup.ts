@@ -72,9 +72,17 @@ export class Signup {
     // Email
     if (!this.email) {
       this.emailError = 'Please enter your email address.';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.email)) {
-      this.emailError = 'Please enter a valid email address.';
+    } else {
+      const email = this.email.trim();
+
+      const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.(com|in|co\.in|net)$/i;
+
+      if (!emailRegex.test(email)) {
+          this.emailError =
+            'Please enter a valid email address ending in .com, .in, .co.in, or .net.';
+      }
     }
+
 
     // Password
     if (!this.password) {
