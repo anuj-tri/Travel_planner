@@ -662,3 +662,6 @@ def delete_account_service(request: DeleteAccountRequest, current_user, db: Sess
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to delete the account. Please try again",
         )
+    return {
+        "message": "Account deleted successfully"
+    }
