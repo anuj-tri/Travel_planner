@@ -27,6 +27,8 @@ from app.models import (
     ItineraryPlace,
 )
 
+import re    # used this for regular expression
+
 import os
 from dotenv import load_dotenv
 
@@ -131,7 +133,20 @@ def create_reset_token(user: Users) -> str:
 # SIGNUP
 def signup_service(request: SignupRequest, db: Session):
 
-    existing_user = db.query(Users).filter(Users.email == request.email).first()
+    email = request.email.strip().lower()
+
+    # Email format validation  using Regex
+    email_regex = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.(com|in|co\.in|net)$"
+
+    if not re.fullmatch(email_regex, email):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter a valid email address ending in .com, .in, .co.in, or .net",
+        )
+
+    # Check if user already exists
+    existing_user = db.query(Users).filter(Users.email == email).first()
+
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -145,7 +160,8 @@ def signup_service(request: SignupRequest, db: Session):
     # comparing the decrypt passwords
     if password != confirm_password:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Password do not match"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password do not match",
         )
 
     # hash the decrypted password usiung existing Argon2id logic
@@ -154,16 +170,17 @@ def signup_service(request: SignupRequest, db: Session):
     new_user = Users(
         first_name=request.first_name,
         last_name=request.last_name,
-        email=request.email,
+        email=email,
         password_hash=hashed_password,
     )
+
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
 
     return {
         "message": "Signup successful",
-        "email": request.email,
+        "email": email,
     }
 
 

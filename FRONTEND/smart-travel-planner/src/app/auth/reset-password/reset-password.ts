@@ -104,6 +104,11 @@ export class ResetPassword {
       return;
     }
 
+    if (this.newPassword.length < 8 ) {
+      this.errorMessage = 'Password must contain at least 8 characters.';
+      return;
+    }
+
     if (!this.token) {
       this.errorMessage = 'Invalid or missing reset token.';
       this.cdr.detectChanges();
